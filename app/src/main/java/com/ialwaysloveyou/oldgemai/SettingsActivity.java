@@ -1,6 +1,7 @@
 package com.ialwaysloveyou.oldgemai;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,9 +24,11 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,6 +37,7 @@ public class SettingsActivity extends Activity {
     // Имя файла экспорта во внутреннем хранилище приложения; отдаётся наружу через ExportFileProvider
     public static final String EXPORT_FILE_NAME = "chats_export.json";
     private static final String EXPORT_AUTHORITY = "com.ialwaysloveyou.oldgemai.export";
+    private static final int REQ_IMPORT_CHATS = 201;
 
     private Prefs prefs;
     private EditText etApiKey;
@@ -54,6 +58,7 @@ public class SettingsActivity extends Activity {
     private GeminiApi geminiApi;
     private ChatDatabase chatDb;
     private Button btnExport;
+    private Button btnImport;
     private ProgressBar progressExport;
     private TextView tvExportStatus;
     private boolean exportRunning = false;
@@ -324,9 +329,9 @@ public class SettingsActivity extends Activity {
             }
         });
 
-        // ---- Экспорт чатов ----
+        // ---- Экспорт и импорт чатов ----
         TextView labelExport = new TextView(this);
-        labelExport.setText(isRu ? "Экспорт чатов" : "Export chats");
+        labelExport.setText(isRu ? "Экспорт и импорт чатов" : "Export & import chats");
         labelExport.setTextSize(16);
         labelExport.setTypeface(null, android.graphics.Typeface.BOLD);
         labelExport.setPadding(0, 24, 0, 4);
@@ -334,8 +339,8 @@ public class SettingsActivity extends Activity {
 
         TextView tvExportHint = new TextView(this);
         tvExportHint.setText(isRu
-            ? "Сохраняет всю историю чатов (включая прикреплённые и сгенерированные картинки) в один JSON-файл, который можно переслать или сохранить."
-            : "Saves the whole chat history (including attached and generated images) into one JSON file that can be shared or saved.");
+            ? "Сохраняет всю историю чатов (включая прикреплённые и сгенерированные картинки) в один JSON-файл или загружает чаты из такого файла (существующие чаты не удаляются)."
+            : "Saves the whole chat history (including attached and generated images) into one JSON file or restores chats from such a file (existing chats are kept).");
         tvExportHint.setTextColor(0xFF888888);
         tvExportHint.setTextSize(12);
         tvExportHint.setPadding(0, 0, 0, 4);
@@ -344,6 +349,10 @@ public class SettingsActivity extends Activity {
         btnExport = new Button(this);
         btnExport.setText(isRu ? "Экспортировать чаты в JSON" : "Export chats to JSON");
         layout.addView(btnExport);
+
+        btnImport = new Button(this);
+        btnImport.setText(isRu ? "Импортировать чаты из JSON" : "Import chats from JSON");
+        layout.addView(btnImport);
 
         progressExport = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressExport.setMax(100);
@@ -360,6 +369,13 @@ public class SettingsActivity extends Activity {
             @Override
             public void onClick(View v) {
                 startExportChats();
+            }
+        });
+
+        btnImport.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startImportChats();
             }
         });
 
@@ -596,6 +612,7 @@ public class SettingsActivity extends Activity {
 
         exportRunning = true;
         btnExport.setEnabled(false);
+        btnImport.setEnabled(false);
         progressExport.setIndeterminate(false);
         progressExport.setMax(chats.size());
         progressExport.setProgress(0);
@@ -714,6 +731,7 @@ public class SettingsActivity extends Activity {
     private void onExportDone(int chatCount, int kb, boolean isRu) {
         exportRunning = false;
         btnExport.setEnabled(true);
+        btnImport.setEnabled(true);
         progressExport.setVisibility(View.GONE);
         tvExportStatus.setText(isRu
             ? "Готово: " + chatCount + " чат(ов), " + kb + " КБ"
@@ -735,7 +753,206 @@ public class SettingsActivity extends Activity {
     private void onExportFailed(String error, boolean isRu) {
         exportRunning = false;
         btnExport.setEnabled(true);
+        btnImport.setEnabled(true);
         progressExport.setVisibility(View.GONE);
         tvExportStatus.setText((isRu ? "Ошибка экспорта: " : "Export error: ") + error);
+    }
+
+    private void startImportChats() {
+        boolean isRu = Prefs.LANG_RU.equals(prefs.getLanguage());
+        if (exportRunning) return;
+
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(
+                    Intent.createChooser(intent, isRu ? "Выберите файл экспорта (.json)" : "Choose export file (.json)"),
+                    REQ_IMPORT_CHATS);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, isRu ? "Нет приложения для выбора файла" : "No file picker app found", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            AppLog.w("Settings", "Import picker failed: " + t);
+            Toast.makeText(this, isRu ? "Не удалось открыть выбор файла" : "Could not open file picker", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT_CHATS && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            final boolean isRu = Prefs.LANG_RU.equals(prefs.getLanguage());
+            if (exportRunning) return;
+
+            exportRunning = true;
+            btnExport.setEnabled(false);
+            btnImport.setEnabled(false);
+            progressExport.setIndeterminate(true);
+            progressExport.setVisibility(View.VISIBLE);
+            tvExportStatus.setVisibility(View.VISIBLE);
+            tvExportStatus.setText(isRu ? "Чтение файла..." : "Reading file...");
+            AppLog.d("Settings", "Import started");
+
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    runImport(uri, isRu);
+                }
+            }).start();
+        }
+    }
+
+    private void runImport(Uri uri, final boolean isRu) {
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                throw new IOException(isRu ? "Не удалось открыть файл" : "Could not open file");
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                }
+            } finally {
+                in.close();
+            }
+            String jsonStr = new String(baos.toByteArray(), "UTF-8");
+            baos = null;
+
+            JSONObject root = new JSONObject(jsonStr);
+            JSONArray chatsArr = root.optJSONArray("chats");
+            if (chatsArr == null) {
+                throw new JSONException(isRu ? "В файле нет списка чатов (chats)" : "Missing \"chats\" array in JSON");
+            }
+
+            final int total = chatsArr.length();
+            if (total == 0) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        onImportDone(0, isRu);
+                    }
+                });
+                return;
+            }
+
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    progressExport.setIndeterminate(false);
+                    progressExport.setMax(total);
+                    progressExport.setProgress(0);
+                    tvExportStatus.setText((isRu ? "Импорт... 0 из " : "Importing... 0 of ") + total);
+                }
+            });
+
+            int imported = 0;
+            for (int i = 0; i < total; i++) {
+                JSONObject chatObj = chatsArr.optJSONObject(i);
+                if (chatObj == null) continue;
+
+                String title = chatObj.optString("title", "");
+                if (title.length() == 0) {
+                    title = isRu ? "Импортированный чат" : "Imported chat";
+                }
+                long createdAt = chatObj.optLong("created_at", 0L);
+                long updatedAt = chatObj.optLong("updated_at", createdAt);
+
+                List<GeminiApi.Message> msgs = new ArrayList<GeminiApi.Message>();
+                JSONArray msgsArr = chatObj.optJSONArray("messages");
+                if (msgsArr != null) {
+                    for (int m = 0; m < msgsArr.length(); m++) {
+                        JSONObject msgObj = msgsArr.optJSONObject(m);
+                        if (msgObj == null) continue;
+                        String role = msgObj.optString("role", "user");
+                        String text = msgObj.optString("text", "");
+                        String imageBase64 = msgObj.optString("image_base64", "");
+                        boolean isGen = msgObj.optBoolean("is_generated_image", false);
+
+                        if (imageBase64.length() > 0) {
+                            msgs.add(new GeminiApi.Message(role, text, imageBase64, isGen));
+                        } else {
+                            List<Attachment> atts = new ArrayList<Attachment>();
+                            JSONArray attArr = msgObj.optJSONArray("attachments");
+                            if (attArr != null) {
+                                for (int a = 0; a < attArr.length(); a++) {
+                                    JSONObject attObj = attArr.optJSONObject(a);
+                                    if (attObj == null) continue;
+                                    String data = attObj.optString("data_base64", "");
+                                    if (data.length() == 0) continue;
+                                    String kindStr = attObj.optString("kind", "text");
+                                    int kind = "image".equals(kindStr) ? Attachment.KIND_IMAGE
+                                            : ("pdf".equals(kindStr) ? Attachment.KIND_PDF : Attachment.KIND_TEXT);
+                                    String name = attObj.optString("name", "file");
+                                    String mime = attObj.optString("mime_type", "application/octet-stream");
+                                    atts.add(Attachment.fromImport(kind, name, mime, data));
+                                }
+                            }
+                            msgs.add(new GeminiApi.Message(role, text, atts));
+                        }
+                    }
+                }
+
+                long newId = chatDb.importChat(title, createdAt, updatedAt, msgs);
+                if (newId != -1) imported++;
+
+                final int done = i + 1;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        progressExport.setProgress(done);
+                        tvExportStatus.setText((isRu ? "Импорт... " : "Importing... ") + done + (isRu ? " из " : " of ") + total);
+                    }
+                });
+            }
+
+            final int importedFinal = imported;
+            AppLog.d("Settings", "Import finished, chats=" + importedFinal + "/" + total);
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onImportDone(importedFinal, isRu);
+                }
+            });
+        } catch (final OutOfMemoryError e) {
+            AppLog.w("Settings", "Import OOM");
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onImportFailed(isRu ? "Файл слишком большой для памяти устройства" : "File is too large for device memory", isRu);
+                }
+            });
+        } catch (final Exception e) {
+            AppLog.w("Settings", "Import failed: " + e.getMessage());
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onImportFailed(e.getMessage(), isRu);
+                }
+            });
+        }
+    }
+
+    private void onImportDone(int chatCount, boolean isRu) {
+        exportRunning = false;
+        btnExport.setEnabled(true);
+        btnImport.setEnabled(true);
+        progressExport.setVisibility(View.GONE);
+        String msg = isRu
+                ? "Импортировано чатов: " + chatCount
+                : "Imported chats: " + chatCount;
+        tvExportStatus.setText(msg);
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private void onImportFailed(String error, boolean isRu) {
+        exportRunning = false;
+        btnExport.setEnabled(true);
+        btnImport.setEnabled(true);
+        progressExport.setVisibility(View.GONE);
+        tvExportStatus.setText((isRu ? "Ошибка импорта: " : "Import error: ") + error);
     }
 }

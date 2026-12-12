@@ -12,7 +12,7 @@ A lightweight Android chat app for talking with Google Gemini AI. Built in pure 
 - **Voice input** - a microphone button next to the input field opens the system speech recognition window; the recognized text is inserted into the input field at the cursor (it is not sent automatically). No microphone permission is needed. On Android older than 1.5 (API 3) the button shows a refusal message instead of recording
 - **Read aloud** - a speaker icon under every model answer (next to Regenerate, Copy and Edit) reads the answer out loud with the text-to-speech engine installed in the system; tap it again to stop. It does not depend on Google services: any engine selected in the phone settings works. On Android older than 1.6 (API 4) an error message is shown instead
 - **Chat history and search** - chats are saved to a local SQLite database; open, rename, delete or search them live by title and message content from the History screen
-- **Chat export** - export all saved chats (including messages, generated images and attachments) to `chats_export.json` from Settings and share or save the file
+- **Chat export and import** - export all saved chats (including messages, generated images and attachments) to `chats_export.json` from Settings and share or save the file, or import chats back from a JSON export file (existing chats are kept)
 - **Copy and edit model answers** - under every text answer there are Copy and Edit icons next to the Regenerate icon (all icons are white); Edit opens a window where you can change the answer text, the corrected answer is saved to the chat history
 - **Your messages** - hold one of your own messages to get a menu with Edit and Copy
 - **Compact main screen** - the top bar has a menu button (three bars, opening History with Settings, New chat and Back) and quick model switcher tabs (`Lite`, `Flash`, `Pro`); the single + button next to the input field opens a bottom panel with Photo, File, Image and the Search checkbox
@@ -119,7 +119,7 @@ Attached files are shown in your message in the chat (images as a grid, other fi
 - Turn the waiting animation (three animated dots shown before the answer starts) on or off
 - Turn auto-update on or off, or check for updates right now with the "Check for updates" button
 - Experimental context settings: enable/disable history trimming, set the message limit (`4-500`), enable/disable automatic context compression, edit or reset the compression prompt, and optionally log compression replies for debugging
-- Export all chats to a JSON file (`chats_export.json`) and share/save it
+- Export all chats to a JSON file (`chats_export.json`) and share/save it, or import chats from a JSON export file
 - Copy diagnostic logs and crash reports ("Copy logs")
 
 **Tools** - the + button next to the input field opens a bottom panel with the Photo button (pick one or several pictures from the gallery), the File button (pick PDF, text or code files), the Image button (generates an image from the text typed in the input field, same as `/image`) and the Search checkbox (Google Search). A star on the + button (+*) means that Search is on.

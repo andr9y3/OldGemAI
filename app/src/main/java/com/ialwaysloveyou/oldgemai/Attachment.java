@@ -87,6 +87,11 @@ public final class Attachment {
         return new Attachment(KIND_IMAGE, "image", mime != null ? mime : "image/jpeg", base64, null);
     }
 
+    /** Вложение из импортированного JSON-файла. */
+    static Attachment fromImport(int kind, String name, String mime, String base64) {
+        return new Attachment(kind, name, mime, base64, null);
+    }
+
     // ---------------------------------------------------------------------------------
     // Данные
     // ---------------------------------------------------------------------------------

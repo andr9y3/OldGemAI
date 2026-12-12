@@ -118,6 +118,49 @@ public class ChatDatabase extends SQLiteOpenHelper {
         return db.insert(TABLE_CHATS, null, values);
     }
 
+    /**
+     * Импортирует чат со всеми сообщениями в одной транзакции.
+     * Возвращает id созданного чата или -1 при ошибке.
+     */
+    public synchronized long importChat(String title, long createdAt, long updatedAt, List<GeminiApi.Message> msgs) {
+        SQLiteDatabase db = getWritableDatabase();
+        long now = System.currentTimeMillis();
+        long cAt = createdAt > 0 ? createdAt : now;
+        long uAt = updatedAt > 0 ? updatedAt : cAt;
+
+        db.beginTransaction();
+        try {
+            ContentValues chatValues = new ContentValues();
+            chatValues.put(COL_CHAT_TITLE, title != null ? title : "");
+            chatValues.put(COL_CHAT_CREATED, cAt);
+            chatValues.put(COL_CHAT_UPDATED, uAt);
+            long chatId = db.insert(TABLE_CHATS, null, chatValues);
+            if (chatId == -1) return -1;
+
+            if (msgs != null) {
+                for (int i = 0; i < msgs.size(); i++) {
+                    GeminiApi.Message msg = msgs.get(i);
+                    ContentValues values = new ContentValues();
+                    values.put(COL_MSG_CHAT_ID, chatId);
+                    values.put(COL_MSG_ROLE, msg.role != null ? msg.role : "user");
+                    values.put(COL_MSG_TEXT, msg.text != null ? msg.text : "");
+                    values.put(COL_MSG_IMAGE_BASE64, msg.imageBase64);
+                    values.put(COL_MSG_IMAGE_MIME, msg.imageMimeType);
+                    values.put(COL_MSG_IS_GENERATED, msg.isGeneratedImage ? 1 : 0);
+                    values.put(COL_MSG_ATTACHMENTS, msg.attachments.isEmpty()
+                            ? (String) null : Attachment.toJson(msg.attachments, attDir()));
+                    values.put(COL_MSG_CREATED, cAt);
+                    db.insert(TABLE_MESSAGES, null, values);
+                }
+            }
+
+            db.setTransactionSuccessful();
+            return chatId;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public void saveMessage(long chatId, GeminiApi.Message msg) {
         SQLiteDatabase db = getWritableDatabase();
         long now = System.currentTimeMillis();

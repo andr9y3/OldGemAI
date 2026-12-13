@@ -286,4 +286,4 @@ The app was tested on real devices:
 If the app works on another Android version older than 5.0, write to Telegram [@ialwaysloveyou0](https://t.me/ialwaysloveyou0) with the Android version and the device model, and it will be added to this list.
 
 
-I'm only 13 years old and I used AI to make this. Go easy on me pls
+I'm only 13 years old and I used AI to make this. Go easy on me pls.

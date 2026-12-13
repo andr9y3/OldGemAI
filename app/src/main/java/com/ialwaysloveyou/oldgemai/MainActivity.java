@@ -76,6 +76,16 @@ public class MainActivity extends Activity implements PendingState.Listener {
     private long currentChatId = -1;
     private boolean pendingResponse = false;
 
+    // Автоназвание чата: короткое имя придумывает дешёвая модель по первому сообщению.
+    // Заголовок приходит асинхронно: если чат ещё не создан, он лежит в autoTitleValue
+    // и подставляется при создании; если создан - применяем переименованием,
+    // но только если пользователь не успел сам задать своё название
+    private GeminiApi.Request autoTitleRequest;
+    private String autoTitleSource;   // первое сообщение, по которому генерируется название (null - не запускалось)
+    private String autoTitleValue;    // готовое название
+    private long autoTitleChatId = -1;
+    private String autoTitlePreview;  // предварительное название (первые 50 символов), записанное в БД
+
     // Автопрокрутка: список тянется вниз только если пользователь уже внизу и не трогает экран
     private boolean userTouchingChat = false;
     private boolean alignScheduled = false;
@@ -638,6 +648,7 @@ public class MainActivity extends Activity implements PendingState.Listener {
         List<GeminiApi.Message> loaded = chatDb.getChatMessages(chatId);
         messages.clear();
         messages.addAll(loaded);
+        resetAutoTitle();
         adapter.notifyDataSetChanged();
         lvChat.setSelection(Math.max(0, messages.size() - 1));
         currentChatId = chatId;
@@ -668,9 +679,129 @@ public class MainActivity extends Activity implements PendingState.Listener {
             String preview = messages.get(0).text != null && messages.get(0).text.length() > 0
                 ? messages.get(0).text.substring(0, Math.min(50, messages.get(0).text.length()))
                 : (Prefs.LANG_RU.equals(prefs.getLanguage()) ? "Чат" : "Chat");
+            // Готовое автоназвание подставляем сразу вместо первых 50 символов
+            if (autoTitleValue != null && autoTitleValue.length() > 0) preview = autoTitleValue;
             currentChatId = chatDb.createChat(preview);
             PendingState.chatId = currentChatId;
+            // Название может прийти и позже: запоминаем, чтобы применить переименованием
+            autoTitleChatId = currentChatId;
+            autoTitlePreview = preview;
+            tryApplyAutoTitle();
         }
+    }
+
+    // ---- Автоназвание чата ----
+
+    private static final String AUTO_TITLE_PROMPT_RU =
+        "Придумай короткое название для чата по первому сообщению пользователя ниже. "
+        + "Название - на том же языке, что и сообщение. 2-5 слов, конкретно по теме сообщения. "
+        + "Не отвечай на сообщение. Выведи только название, без кавычек, точки в конце и пояснений.\n\n"
+        + "Сообщение: ";
+
+    private static final String AUTO_TITLE_PROMPT_EN =
+        "Create a short chat title from the user's first message below. "
+        + "The title must be in the same language as the message. 2-5 words, specific to the topic. "
+        + "Do not answer the message. Output only the title, without quotes, a final period or explanations.\n\n"
+        + "Message: ";
+
+    // По первому сообщению нового чата просим у дешёвой модели короткое название.
+    // Работает параллельно с основным ответом и на него не влияет (отдельный запрос)
+    private void maybeStartAutoTitle(String firstText, String apiKey, boolean isRu) {
+        if (currentChatId != -1 || !messages.isEmpty()) return;   // только совсем новый чат
+        if (!prefs.isAutoTitle()) return;
+        resetAutoTitle();
+        String source = firstText != null ? firstText.trim() : "";
+        if (source.length() < 3) return;   // «привет» одним словом не называет чат
+        if (source.length() > 1000) source = source.substring(0, 1000);
+        final String sourceF = source;
+
+        autoTitleSource = sourceF;
+        List<GeminiApi.Message> req = new ArrayList<GeminiApi.Message>();
+        req.add(new GeminiApi.Message("user",
+            (isRu ? AUTO_TITLE_PROMPT_RU : AUTO_TITLE_PROMPT_EN) + sourceF));
+
+        AppLog.d("UI", "Auto title: requesting for new chat");
+        autoTitleRequest = new GeminiApi().sendMessage(apiKey, QUICK_MODEL_LITE, 0.4f,
+            null, req, false, false, false, "", "", new GeminiApi.Callback() {
+                @Override
+                public void onSuccess(final String text) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            autoTitleRequest = null;
+                            autoTitleValue = cleanAutoTitle(text);
+                            if (autoTitleValue != null) tryApplyAutoTitle();
+                        }
+                    });
+                }
+
+                @Override
+                public void onError(final String error) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            autoTitleRequest = null;
+                            AppLog.w("UI", "Auto title failed: " + error);
+                            autoTitleSource = null;   // без повторов - остаётся превью из первых символов
+                        }
+                    });
+                }
+            });
+    }
+
+    // Применяет готовое автоназвание к чату, если тот уже создан в БД
+    private void tryApplyAutoTitle() {
+        if (autoTitleValue == null || autoTitleValue.length() == 0) return;
+        if (autoTitleChatId == -1 || autoTitleChatId != currentChatId) return;
+        if (!chatDb.chatExists(autoTitleChatId)) { resetAutoTitle(); return; }
+        // Пользователь мог успеть переименовать чат вручную - тогда не трогаем
+        String current = chatDb.getChatTitle(autoTitleChatId);
+        if (current == null || !current.equals(autoTitlePreview)) { resetAutoTitle(); return; }
+        chatDb.renameChat(autoTitleChatId, autoTitleValue);
+        AppLog.d("UI", "Auto title applied: " + autoTitleValue);
+        resetAutoTitle();
+    }
+
+    // Убирает из ответа модели всё лишнее: переносы, кавычки, markdown, слишком длинное обрезает
+    private String cleanAutoTitle(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        int nl = t.indexOf('\n');
+        if (nl > 0) t = t.substring(0, nl);
+        t = t.trim();
+        // Снимаем обрамляющие кавычки и markdown-символы
+        while (t.length() >= 2) {
+            char a = t.charAt(0), b = t.charAt(t.length() - 1);
+            if ((a == '"' && b == '"') || (a == '\'' && b == '\'') || (a == '`' && b == '`')
+                    || (a == '«' && b == '»') || (a == '“' && b == '”')) {
+                t = t.substring(1, t.length() - 1).trim();
+            } else {
+                break;
+            }
+        }
+        while (t.length() > 0 && "#*- ".indexOf(t.charAt(0)) >= 0) t = t.substring(1);
+        while (t.length() > 0 && (t.charAt(t.length() - 1) == '.' || t.charAt(t.length() - 1) == '*')) {
+            t = t.substring(0, t.length() - 1);
+        }
+        t = t.trim();
+        if (t.length() > 60) {
+            int space = t.lastIndexOf(' ', 60);
+            t = t.substring(0, space > 20 ? space : 60).trim();
+        }
+        return t.length() > 0 ? t : null;
+    }
+
+    // Отменяет ожидание автоназвания (новый чат, открыт другой чат)
+    private void resetAutoTitle() {
+        GeminiApi.Request r = autoTitleRequest;
+        if (r != null) {
+            r.cancel();
+            autoTitleRequest = null;
+        }
+        autoTitleSource = null;
+        autoTitleValue = null;
+        autoTitleChatId = -1;
+        autoTitlePreview = null;
     }
 
     @Override
@@ -763,6 +894,9 @@ public class MainActivity extends Activity implements PendingState.Listener {
             Toast.makeText(this, isRu ? "Сначала добавьте API ключ в настройках" : "Please add an API key in Settings", Toast.LENGTH_LONG).show();
             return;
         }
+
+        // Первое сообщение нового чата: параллельно просим у дешёвой модели короткое название
+        maybeStartAutoTitle(text, apiKey, isRu);
 
         if (text.toLowerCase().startsWith("/image ") || text.toLowerCase().equals("/image")) {
             final String prompt = text.length() > 7 ? text.substring(7).trim() : "";
@@ -1088,7 +1222,9 @@ public class MainActivity extends Activity implements PendingState.Listener {
             historyCopy,
             prefs.isStream(),
             prefs.isSearch(),
+            prefs.isCodeExec(),
             isRu ? "Источники" : "Sources",
+            isRu ? "Выполненный код" : "Executed code",
             new TextSendCallback()
         );
     }
@@ -1153,7 +1289,7 @@ public class MainActivity extends Activity implements PendingState.Listener {
 
         // Потоковый запрос: прогрессбар движется по мере написания пересказа. Промпт сжатия - в системной инструкции, без поиска
         PendingState.request = geminiApi.sendMessage(apiKey, prefs.getModel(), 0.3f, prefs.getCompressPrompt(), request,
-            true, false, "", new GeminiApi.StreamCallback() {
+            true, false, false, "", "", new GeminiApi.StreamCallback() {
                 @Override
                 public void onPartial(final String textSoFar) {
                     mainHandler.post(new Runnable() {
@@ -2080,6 +2216,7 @@ public class MainActivity extends Activity implements PendingState.Listener {
         messages.clear();
         adapter.notifyDataSetChanged();
         currentChatId = -1;
+        resetAutoTitle();
         PendingState.clearAll();
         refreshAttachPreview();
     }
@@ -2100,7 +2237,8 @@ public class MainActivity extends Activity implements PendingState.Listener {
     }
 
     private void updateToolsLabel() {
-        btnAttach.setText(prefs.isSearch() ? "+*" : "+");
+        // +* - поиск, +# - выполнение кода; оба сразу включить нельзя
+        btnAttach.setText(prefs.isCodeExec() ? "+#" : (prefs.isSearch() ? "+*" : "+"));
     }
 
     // Кнопка "Картинка" работает как /image с текстом из поля ввода
@@ -2140,10 +2278,23 @@ public class MainActivity extends Activity implements PendingState.Listener {
         tvHint.setTextSize(12);
         box.addView(tvHint);
 
-        CheckBox cbSearch = new CheckBox(this);
+        final CheckBox cbSearch = new CheckBox(this);
         cbSearch.setText(ru ? "Поиск" : "Search");
         cbSearch.setChecked(prefs.isSearch());
         box.addView(cbSearch);
+
+        final CheckBox cbCode = new CheckBox(this);
+        cbCode.setText(ru ? "Код (питон на сервере Google)" : "Code (Python on Google's server)");
+        cbCode.setChecked(prefs.isCodeExec());
+        box.addView(cbCode);
+
+        TextView tvCodeHint = new TextView(this);
+        tvCodeHint.setText(ru
+            ? "Модель сама пишет питон, Google запускает его на своём сервере и возвращает результат. С поиском одновременно нельзя."
+            : "The model writes Python, Google runs it on its own server and returns the result. Cannot be combined with Search.");
+        tvCodeHint.setTextColor(0xFF888888);
+        tvCodeHint.setTextSize(12);
+        box.addView(tvCodeHint);
 
         // Нижняя панель: обычный Dialog, прижатый к низу экрана
         final android.app.Dialog dlg = new android.app.Dialog(this);
@@ -2157,7 +2308,16 @@ public class MainActivity extends Activity implements PendingState.Listener {
         cbSearch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
+                if (checked) cbCode.setChecked(false);   // код и поиск вместе нельзя
                 prefs.setSearch(checked);
+                updateToolsLabel();
+            }
+        });
+        cbCode.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
+                if (checked) cbSearch.setChecked(false);   // код и поиск вместе нельзя
+                prefs.setCodeExec(checked);
                 updateToolsLabel();
             }
         });

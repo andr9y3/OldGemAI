@@ -181,6 +181,12 @@ public class SettingsActivity extends Activity {
         cbThinking.setChecked(prefs.isThinkingAnim());
         layout.addView(cbThinking);
 
+        final android.widget.CheckBox cbAutoTitle = new android.widget.CheckBox(this);
+        cbAutoTitle.setText(isRu ? "Автоназвания чатов (дешёвая модель, лишний запрос)"
+                                 : "Auto chat titles (cheap model, an extra request)");
+        cbAutoTitle.setChecked(prefs.isAutoTitle());
+        layout.addView(cbAutoTitle);
+
         // ---- Автообновление ----
         final android.widget.CheckBox cbAutoUpdate = new android.widget.CheckBox(this);
         cbAutoUpdate.setText(isRu ? "Автообновление (проверка раз в сутки)"
@@ -540,6 +546,7 @@ public class SettingsActivity extends Activity {
                 prefs.setStream(cbStream.isChecked());
                 prefs.setSmoothText(cbSmooth.isChecked());
                 prefs.setThinkingAnim(cbThinking.isChecked());
+                prefs.setAutoTitle(cbAutoTitle.isChecked());
                 prefs.setAutoUpdate(cbAutoUpdate.isChecked());
                 int imgPos = spinnerImageModel.getSelectedItemPosition();
                 prefs.setImageModel(imgPos > 0 && imgPos < imageModelList.size() ? imageModelList.get(imgPos) : "");

@@ -291,9 +291,45 @@ public class GeminiApi {
         return sb.toString();
     }
 
+    // Собирает выполненный код и его вывод из частей ответа (инструмент code_execution):
+    // executableCode - код модели, codeExecutionResult - результат запуска на сервере Google
+    private static void collectCodeExec(JSONArray parts, StringBuilder code, StringBuilder out) {
+        if (parts == null) return;
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject p = parts.optJSONObject(i);
+            if (p == null) continue;
+            JSONObject ex = p.optJSONObject("executableCode");
+            if (ex != null) {
+                String c = ex.optString("code", "");
+                if (c.length() > 0) {
+                    if (code.length() > 0) code.append("\n\n");
+                    code.append(c);
+                }
+            }
+            JSONObject res = p.optJSONObject("codeExecutionResult");
+            if (res != null) {
+                String o = res.optString("output", "");
+                if (o.length() > 0) {
+                    if (out.length() > 0) out.append("\n...\n");
+                    out.append(o);
+                }
+            }
+        }
+    }
+
+    private static String formatCodeExec(StringBuilder code, StringBuilder out, String title) {
+        if (code.length() == 0 && out.length() == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append("\n\n").append(title).append(":");
+        if (code.length() > 0) sb.append("\n```python\n").append(code).append("\n```");
+        if (out.length() > 0) sb.append("\n\n```\n").append(out).append("\n```");
+        return sb.toString();
+    }
+
     public Request sendMessage(final String apiKey, final String model, final float temperature,
                                final String systemPrompt, final List<Message> history,
-                               final boolean stream, final boolean search, final String sourcesTitle,
+                               final boolean stream, final boolean search, final boolean codeExec,
+                               final String sourcesTitle, final String codeTitle,
                                final Callback callback) {
         final Request req = new Request();
         new Thread(new Runnable() {
@@ -371,17 +407,27 @@ public class GeminiApi {
 
                     JSONObject genConfig = new JSONObject();
                     genConfig.put("temperature", (double) temperature);
-                    if (search) {
+                    // Инструменты: поиск Google и/или выполнение кода на сервере Google.
+                    // Одновременно их включать нельзя (ограничение API), это проверяется в интерфейсе
+                    if (search || codeExec) {
                         JSONArray toolsArr = new JSONArray();
-                        JSONObject searchTool = new JSONObject();
-                        searchTool.put("google_search", new JSONObject());
-                        toolsArr.put(searchTool);
+                        if (search) {
+                            JSONObject searchTool = new JSONObject();
+                            searchTool.put("google_search", new JSONObject());
+                            toolsArr.put(searchTool);
+                        }
+                        if (codeExec) {
+                            JSONObject codeTool = new JSONObject();
+                            codeTool.put("code_execution", new JSONObject());
+                            toolsArr.put(codeTool);
+                        }
                         body.put("tools", toolsArr);
                     }
                     body.put("generationConfig", genConfig);
 
                     final boolean doStream = stream && callback instanceof StreamCallback;
                     AppLog.d("API", "sendMessage: model=" + model + ", stream=" + doStream + ", search=" + search
+                        + ", codeExec=" + codeExec
                         + ", temp=" + temperature + ", history=" + history.size()
                         + ", systemPrompt=" + (systemPrompt != null && systemPrompt.length() > 0));
                     connection = Http.request("POST", BASE_URL + model
@@ -405,6 +451,8 @@ public class GeminiApi {
                         BufferedReader sbr = new BufferedReader(new InputStreamReader(is, "UTF-8"));
                         StringBuilder acc = new StringBuilder();
                         List<String[]> sources = new ArrayList<String[]>();
+                        StringBuilder codeAcc = new StringBuilder();
+                        StringBuilder outAcc = new StringBuilder();
                         String sline;
                         while (!req.isCancelled() && (sline = sbr.readLine()) != null) {
                             if (!sline.startsWith("data:")) continue;
@@ -418,6 +466,7 @@ public class GeminiApi {
                                 if (cont == null) continue;
                                 JSONArray ps = cont.optJSONArray("parts");
                                 if (ps == null) continue;
+                                collectCodeExec(ps, codeAcc, outAcc);
                                 boolean changed = false;
                                 for (int k = 0; k < ps.length(); k++) {
                                     JSONObject pp = ps.getJSONObject(k);
@@ -430,8 +479,9 @@ public class GeminiApi {
                         }
                         sbr.close();
                         if (req.isCancelled()) return;
-                        if (acc.length() == 0) req.error(callback, "Empty response");
-                        else req.success(callback, acc.toString() + formatSources(sources, sourcesTitle));
+                        if (acc.length() == 0 && codeAcc.length() == 0) req.error(callback, "Empty response");
+                        else req.success(callback, acc.toString() + formatSources(sources, sourcesTitle)
+                            + formatCodeExec(codeAcc, outAcc, codeTitle));
                         return;
                     }
 
@@ -457,6 +507,8 @@ public class GeminiApi {
                     JSONObject json = new JSONObject(responseBody);
                     StringBuilder txtBuilder = new StringBuilder();
                     List<String[]> srcList = new ArrayList<String[]>();
+                    StringBuilder codeList = new StringBuilder();
+                    StringBuilder outList = new StringBuilder();
                     JSONArray candArr = json.optJSONArray("candidates");
                     if (candArr != null && candArr.length() > 0) {
                         JSONObject cand0 = candArr.getJSONObject(0);
@@ -464,20 +516,23 @@ public class GeminiApi {
                         if (cont0 != null) {
                             JSONArray ps0 = cont0.optJSONArray("parts");
                             if (ps0 != null) {
+                                collectCodeExec(ps0, codeList, outList);
                                 for (int k = 0; k < ps0.length(); k++) {
                                     JSONObject pp0 = ps0.getJSONObject(k);
                                     if (pp0.optBoolean("thought", false)) continue;
+                                    if (pp0.has("executableCode") || pp0.has("codeExecutionResult")) continue;
                                     txtBuilder.append(pp0.optString("text", ""));
                                 }
                             }
                         }
                         collectSources(cand0.optJSONObject("groundingMetadata"), srcList);
                     }
-                    if (txtBuilder.length() == 0) {
+                    if (txtBuilder.length() == 0 && codeList.length() == 0) {
                         req.error(callback, "Empty response");
                         return;
                     }
-                    String text = txtBuilder.toString() + formatSources(srcList, sourcesTitle);
+                    String text = txtBuilder.toString() + formatSources(srcList, sourcesTitle)
+                        + formatCodeExec(codeList, outList, codeTitle);
 
                     req.success(callback, text);
                 } catch (Throwable t) {

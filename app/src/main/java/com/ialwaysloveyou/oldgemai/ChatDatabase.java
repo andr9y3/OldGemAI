@@ -362,6 +362,18 @@ public class ChatDatabase extends SQLiteOpenHelper {
         db.delete(TABLE_CHATS, COL_CHAT_ID + "=?", new String[]{String.valueOf(chatId)});
     }
 
+    /** Текущее название чата или null, если чата нет. Нужно для автоназвания (не затирать переименование вручную). */
+    public String getChatTitle(long chatId) {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.query(TABLE_CHATS, new String[]{COL_CHAT_TITLE},
+                COL_CHAT_ID + "=?", new String[]{String.valueOf(chatId)}, null, null, null);
+        try {
+            return c.moveToFirst() ? c.getString(0) : null;
+        } finally {
+            c.close();
+        }
+    }
+
     public void renameChat(long chatId, String newTitle) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();

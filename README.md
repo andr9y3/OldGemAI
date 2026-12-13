@@ -12,6 +12,7 @@ A lightweight Android chat app for talking with Google Gemini AI. Built in pure 
 - **Voice input** - a microphone button next to the input field opens the system speech recognition window; the recognized text is inserted into the input field at the cursor (it is not sent automatically). No microphone permission is needed. On Android older than 1.5 (API 3) the button shows a refusal message instead of recording
 - **Read aloud** - a speaker icon under every model answer (next to Regenerate, Copy and Edit) reads the answer out loud with the text-to-speech engine installed in the system; tap it again to stop. It does not depend on Google services: any engine selected in the phone settings works. On Android older than 1.6 (API 4) an error message is shown instead
 - **Chat history and search** - chats are saved to a local SQLite database; open, rename, delete or search them live by title and message content from the History screen
+- **Auto chat titles** - when you send the first message of a new chat, a cheap model (`gemini-flash-lite-latest`) names the chat: a 2-5 word title in the language of the message. It runs as a separate small request in parallel with the answer; if it fails, the chat keeps the usual first-50-characters preview. If you rename the chat yourself, your name is kept. Can be turned off in Settings
 - **Chat export and import** - export all saved chats (including messages, generated images and attachments) to `chats_export.json` from Settings and share or save the file, or import chats back from a JSON export file (existing chats are kept)
 - **Copy and edit model answers** - under every text answer there are Copy and Edit icons next to the Regenerate icon (all icons are white); Edit opens a window where you can change the answer text, the corrected answer is saved to the chat history
 - **Your messages** - hold one of your own messages to get a menu with Edit and Copy
@@ -22,6 +23,7 @@ A lightweight Android chat app for talking with Google Gemini AI. Built in pure 
 - **Clear error messages** - API errors (quota, invalid key, overloaded server, timeout and so on) are shown in a dialog with a short explanation and the original server message
 - **State survives screen rotation** - the chat, the typed text, the attached files and a response that is still being generated are kept when the activity is recreated
 - **Google Search grounding** - optional Search checkbox in Tools: the model can search the web and the answer ends with a numbered list of sources
+- **Code execution** - optional Code checkbox in Tools: the model writes Python and Google runs it on its own server, so nothing is installed on the phone; the code and its output are shown under the answer as code blocks. Cannot be combined with Search (API limitation), so enabling one turns the other off; the + button shows `+*` for Search and `+#` for Code
 - **Model selection** - loads the list of available Gemini models directly from the API so you always get the latest options
 - **Configurable temperature** - adjust creativity from 0.0 to 2.0 via a slider
 - **System prompt** - set a custom system instruction that applies to every message
@@ -118,11 +120,12 @@ Attached files are shown in your message in the chat (images as a grid, other fi
 - Turn smooth text appearance on or off (the streamed text is typed out smoothly instead of appearing in chunks; works only while streaming is on)
 - Turn the waiting animation (three animated dots shown before the answer starts) on or off
 - Turn auto-update on or off, or check for updates right now with the "Check for updates" button
+- Turn auto chat titles on or off
 - Experimental context settings: enable/disable history trimming, set the message limit (`4-500`), enable/disable automatic context compression, edit or reset the compression prompt, and optionally log compression replies for debugging
 - Export all chats to a JSON file (`chats_export.json`) and share/save it, or import chats from a JSON export file
 - Copy diagnostic logs and crash reports ("Copy logs")
 
-**Tools** - the + button next to the input field opens a bottom panel with the Photo button (pick one or several pictures from the gallery), the File button (pick PDF, text or code files), the Image button (generates an image from the text typed in the input field, same as `/image`) and the Search checkbox (Google Search). A star on the + button (+*) means that Search is on.
+**Tools** - the + button next to the input field opens a bottom panel with the Photo button (pick one or several pictures from the gallery), the File button (pick PDF, text or code files), the Image button (generates an image from the text typed in the input field, same as `/image`) and two checkboxes: Search (Google Search grounding) and Code (the model writes Python, Google runs it on its own server; the phone needs nothing installed). Search and Code cannot be on at the same time: ticking one unticks the other. A star on the + button (+*) means that Search is on, a hash (+#) means that Code is on.
 
 **Streaming** - by default the answer appears gradually while Gemini is writing it. To get the full answer at once, as in earlier versions, turn off the streaming checkbox in Settings and tap Save.
 

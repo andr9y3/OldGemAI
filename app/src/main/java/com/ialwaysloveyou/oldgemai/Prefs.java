@@ -185,12 +185,27 @@ public class Prefs {
         prefs.edit().putBoolean(KEY_IMAGE_REMEMBER, remember).commit();
     }
 
+    // true - к запросу подключается инструмент code_execution: модель пишет питон,
+    // Google запускает его на своём сервере. Одновременно с поиском Google нельзя
+    // (ограничение API), поэтому включение одного инструмента выключает другой
+    private static final String KEY_CODE_EXEC = "code_execution";
+
+    public boolean isCodeExec() {
+        return prefs.getBoolean(KEY_CODE_EXEC, false);
+    }
+
+    public void setCodeExec(boolean on) {
+        if (on) prefs.edit().putBoolean(KEY_SEARCH, false).commit();
+        prefs.edit().putBoolean(KEY_CODE_EXEC, on).commit();
+    }
+
     // true - к запросу к Gemini подключается поиск Google (grounding) и в ответе показываются источники
     public boolean isSearch() {
         return prefs.getBoolean(KEY_SEARCH, false);
     }
 
     public void setSearch(boolean search) {
+        if (search) prefs.edit().putBoolean(KEY_CODE_EXEC, false).commit();
         prefs.edit().putBoolean(KEY_SEARCH, search).commit();
     }
 
@@ -201,6 +216,17 @@ public class Prefs {
 
     public void setSmoothText(boolean smooth) {
         prefs.edit().putBoolean(KEY_SMOOTH, smooth).commit();
+    }
+
+    // true - короткое название чата придумывает дешёвая модель по первому сообщению
+    private static final String KEY_AUTO_TITLE = "auto_title";
+
+    public boolean isAutoTitle() {
+        return prefs.getBoolean(KEY_AUTO_TITLE, true);
+    }
+
+    public void setAutoTitle(boolean on) {
+        prefs.edit().putBoolean(KEY_AUTO_TITLE, on).commit();
     }
 
     // true - пока ответ не начался, показываются три анимированные точки
